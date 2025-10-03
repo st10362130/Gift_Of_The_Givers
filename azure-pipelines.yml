@@ -1,0 +1,70 @@
+# ASP.NET Core (.NET Framework)
+# Build and test ASP.NET Core projects targeting the full .NET Framework.
+# Add steps that publish symbols, save build artifacts, and more:
+# https://docs.microsoft.com/azure/devops/pipelines/languages/dotnet-core
+
+trigger:
+- main  # runs pipeline on pushes to main branch
+
+pool:
+  vmImage: 'windows-latest'
+
+variables:
+  buildConfiguration: 'Release'
+
+steps:
+# 1. Checkout code
+- task: UseDotNet@2
+  inputs:
+    packageType: 'sdk'
+    version: '7.0.x'   # or your .NET version
+    installationPath: $(Agent.ToolsDirectory)/dotnet
+
+- task: NuGetToolInstaller@1
+
+- task: NuGetCommand@2
+  inputs:
+    restoreSolution: '*/.sln'
+
+# 2. Build solution
+- task: VSBuild@1
+  inputs:
+    solution: '*/.sln'
+    msbuildArgs: '/p:Configuration=$(buildConfiguration)'
+    configuration: $(buildConfiguration)
+    clean: true
+
+# 3. Run tests
+- task: VSTest@2
+  inputs:
+    platform: 'Any CPU'
+    configuration: $(buildConfiguration)
+
+# 4. Apply EF Core migrations to Azure SQL Database
+- task: DotNetCoreCLI@2
+  displayName: 'Apply EF Core Migrations'
+  inputs:
+    command: 'custom'
+    projects: '**/GiftOfTheGivers.csproj'   # adjust to your main project
+    custom: 'ef'
+    arguments: 'database update --context ApplicationDbContext'
+
+  env:
+    DOTNET_ROOT: $(Agent.ToolsDirectory)/dotnet
+    ConnectionStrings__DefaultConnection: $(SqlConnectionString) 
+
+# 5. Publish build artifacts
+- task: DotNetCoreCLI@2
+  inputs:
+    command: publish
+    projects: '**/GiftOfTheGivers.csproj'
+    arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)'
+    zipAfterPublish: true
+
+# 6. Deploy to Azure App Service
+- task: AzureWebApp@1
+  inputs:
+    azureSubscription: '<Your-Service-Connection>'
+    appType: 'webApp'
+    appName: '<Your-App-Service-Name>'
+    package: '$(Build.ArtifactStagingDirectory)/*/.zip'
